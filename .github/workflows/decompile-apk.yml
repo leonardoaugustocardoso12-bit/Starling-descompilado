@@ -1,0 +1,64 @@
+name: Decompilar APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk:
+        description: 'Nome do arquivo .apk'
+        required: true
+        default: 'starling.apk'
+      tag:
+        description: 'Tag da release onde o APK está (deixe vazio se o APK está na raiz do repositório)'
+        required: false
+        default: 'apk'
+
+permissions:
+  contents: read
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Pegar o APK da release
+        if: ${{ inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ inputs.tag }}" -p "${{ inputs.apk }}" --clobber
+
+      - name: Conferir o APK
+        run: |
+          test -f "${{ inputs.apk }}" || { echo "::error::Arquivo ${{ inputs.apk }} não encontrado"; exit 1; }
+          ls -la "${{ inputs.apk }}"
+
+      - name: Baixar jadx e apktool
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p tools && cd tools
+          gh release download -R skylot/jadx -p 'jadx-[0-9]*.zip' -O jadx.zip
+          unzip -q jadx.zip -d jadx
+          gh release download -R iBotPeaches/Apktool -p 'apktool_*.jar' -O apktool.jar
+
+      - name: Java (jadx)
+        run: tools/jadx/bin/jadx -d out/jadx --show-bad-code "${{ inputs.apk }}" || true
+
+      - name: Smali e recursos (apktool)
+        run: java -jar tools/apktool.jar d -f "${{ inputs.apk }}" -o out/apktool
+
+      - name: Resumo (libs nativas)
+        run: |
+          mkdir -p out
+          { echo "== Bibliotecas nativas =="; unzip -l "${{ inputs.apk }}" | grep -E "\.so$" || true; } > out/resumo.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-decompilado
+          path: out
